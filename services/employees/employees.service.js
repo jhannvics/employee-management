@@ -364,6 +364,81 @@ const employeeTimiIn = async (data) => {
   });
 };
 
+const employeeTimeout = async (data) => {
+  const { empid } = data;
+
+  return new Promise((resolve, reject) => {
+    const getdtridSql = `
+      SELECT dtr_id 
+      FROM time_in_logs 
+      WHERE employee_id = ?
+      AND status = 'Login'
+      LIMIT 1
+    `;
+
+    db.query(getdtridSql, [empid], (err, logResult) => {
+      if (err) {
+        return reject({ status: 500, message: err.message || 'Database error' });
+      }
+
+      if (!logResult.length) {
+        return reject({ status: 404, message: 'DTR ID not found' });
+      }
+
+      const dtr_id = logResult[0].dtr_id;
+
+      const updateSql = `
+        UPDATE dtr 
+        SET 
+          time_logout = NOW(),
+          overtime_minutes = CASE 
+            WHEN scheduled_time_out < NOW()
+            THEN TIMESTAMPDIFF(MINUTE, scheduled_time_out, NOW())
+            ELSE 0
+          END,
+          undertime_minutes = CASE 
+            WHEN scheduled_time_out > NOW()
+            THEN TIMESTAMPDIFF(MINUTE, NOW(), scheduled_time_out)
+            ELSE 0
+          END
+        WHERE id = ? AND time_logout IS NULL
+      `;
+
+      db.query(updateSql, [dtr_id], (err, result) => {
+        if (err) {
+          return reject({ status: 500, message: err.message || 'Database error' });
+        }
+
+        if (result.affectedRows === 0) {
+          return reject({
+            status: 400,
+            message: 'No record updated (maybe already timed out)'
+          });
+        }
+
+        // ✅ Correct DELETE query
+        const deleteSql = `
+          DELETE FROM time_in_logs
+          WHERE dtr_id = ? AND employee_id = ?
+        `;
+
+        db.query(deleteSql, [dtr_id, empid], (err) => {
+          if (err) {
+            return reject({ status: 500, message: err.message || 'Delete failed' });
+          }
+
+          resolve({
+            status: 200,
+            message: 'time out success'
+          });
+        });
+      });
+    });
+  });
+};
+
+
+
 const employeeConfirmTimeIn = async (data) => {
   try {
     const { dtrid } = data;
@@ -372,38 +447,62 @@ const employeeConfirmTimeIn = async (data) => {
       throw { status: 400, message: 'dtrid is required' };
     }
 
-   const sqldtr = `
-    UPDATE dtr
-    SET 
-      time_login = NOW(),
-      late_minutes = CASE
-        WHEN scheduled_time_in < NOW()
-        THEN TIMESTAMPDIFF(MINUTE, scheduled_time_in, NOW())
-        ELSE 0
-      END
-    WHERE id = ?
-  `;
+    // 1. Get employee_id from DTR
+    const getDtrSql = `SELECT employee_id FROM dtr WHERE id = ?`;
 
-    const result = await new Promise((resolve, reject) => {
-      db.query(sqldtr, [dtrid], (err, result) => {
-        if (err) {
-          return reject({ status: 500, message: 'Database error', error: err });
-        }
+    const dtrRow = await new Promise((resolve, reject) => {
+      db.query(getDtrSql, [dtrid], (err, result) => {
+        if (err) return reject(err);
+        resolve(result[0]);
+      });
+    });
+
+    if (!dtrRow) {
+      throw { status: 404, message: 'DTR record not found' };
+    }
+
+    const employee_id = dtrRow.employee_id;
+
+    // 2. Update DTR (time-in)
+    const updateSql = `
+      UPDATE dtr
+      SET 
+        time_login = NOW(),
+        late_minutes = CASE
+          WHEN scheduled_time_in < NOW()
+          THEN TIMESTAMPDIFF(MINUTE, scheduled_time_in, NOW())
+          ELSE 0
+        END
+      WHERE id = ?
+    `;
+
+    await new Promise((resolve, reject) => {
+      db.query(updateSql, [dtrid], (err, result) => {
+        if (err) return reject(err);
         resolve(result);
       });
     });
 
-    if (result.affectedRows === 0) {
-      throw { status: 404, message: 'DTR record not found' };
-    }
+    // 3. Insert into time_in_logs
+    const insertLogSql = `
+      INSERT INTO time_in_logs (employee_id, dtr_id)
+      VALUES (?, ?)
+    `;
+
+    await new Promise((resolve, reject) => {
+      db.query(insertLogSql, [employee_id, dtrid], (err, result) => {
+        if (err) return reject(err);
+        resolve(result);
+      });
+    });
 
     return {
       message: 'Time In Successfully Saved',
-      dtrid
+      dtrid,
+      employee_id
     };
 
   } catch (err) {
-    // normalize error
     throw {
       status: err.status || 500,
       message: err.message || 'Something went wrong'
@@ -417,6 +516,7 @@ module.exports = {
   saveSchedule,
   getEmployeeDTR,
   employeeTimiIn,
+  employeeTimeout,
   employeeConfirmTimeIn,
   checkTimiIn
 };

@@ -6,7 +6,7 @@ const jwt = require('jsonwebtoken');
 
 const authService = require('../services/auth.service');
 
-const authMiddleware = require('../middleware/authMiddleware');
+const authMiddleware = require('../middleWare/authMiddleware');
 
 
 // LOGIN
@@ -39,7 +39,7 @@ router.post('/login', async (req, res) => {
 
     // create token
     const token = jwt.sign(
-      { id: user.id, access_name: user.access_name },
+      { id: user.id, access_name: user.access_name, role: user.position, emp_id:user.emp_id},
       process.env.JWT_SECRET || 'SECRET_KEY',
       { expiresIn: '1d' }
     );
@@ -55,17 +55,13 @@ router.post('/login', async (req, res) => {
       maxAge: 24 * 60 * 60 * 1000
     });
 
-    // response
-    // res.json({
-    //   message: 'Login successful',
-    //   token,
-    //   user
-    // });
+   
      res.json({
       message: 'Login successful',
       user: {
         id: user.id,
-        access_name: user.access_name
+        access_name: user.access_name,
+        role: user.position
       }
     });
   } catch (error) {

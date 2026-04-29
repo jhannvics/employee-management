@@ -84,16 +84,42 @@ router.post('/timein', async (req, res) => {
   }
 });
 
+router.post('/timeout', async (req, res) => {
+  try {
+    const result = await employeeService.employeeTimeout(req.body);
+
+    console.log('timeout result:', result);
+
+    res.status(result.status || 200).json({
+      message: result.message
+    });
+
+  } catch (error) {
+    console.error('timeout error:', error);
+
+    res.status(error.status || 500).json({
+      message: error.message || 'Internal Server Error'
+    });
+  }
+});
 
 router.post('/confirm_timein', async (req, res) => {
   try {
     const result = await employeeService.employeeConfirmTimeIn(req.body);
 
-     res.cookie('has_timein', result, {
-      httpOnly: false, // set true if you DON'T need JS access
-      maxAge: 8 * 60 * 60 * 1000, // 8 hours (adjust as needed)
-      sameSite: 'lax'
+    //  res.cookie('dtr_id', req.body.dtrid, {
+    //   httpOnly: false, // set true if you DON'T need JS access
+    //   maxAge: 8 * 60 * 60 * 1000, // 8 hours (adjust as needed)
+    //   sameSite: 'lax'
+    // });
+
+    res.cookie('dtr_id', String(req.body.dtrid), {
+      httpOnly: false,
+      maxAge: 8 * 60 * 60 * 1000,
+      sameSite: 'none',   // ✅ required for cross-origin
+      secure: true        // ✅ required with 'none'
     });
+
 
     // ✅ emit realtime update
       io.emit('loginUpdated', {
@@ -102,7 +128,7 @@ router.post('/confirm_timein', async (req, res) => {
         type: 'confirm_timein'
       });
 
-    console.log(result);
+    console.log('this result',result);
 
     res.status(200).json(result); // 👈 don't wrap again
   } catch (error) {
